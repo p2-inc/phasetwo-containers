@@ -67,6 +67,44 @@ jobs:
         id: keycloak
         uses: ./.github/actions/keycloak-artifacts
 
+      # Keep p2-inc/keycloak's default branch on the CRDB branch we ship, so
+      # Dependabot (which only scans the default branch) reports on what is in
+      # the image. Forward-only: a rebuild of an older release never rolls it
+      # back. Non-fatal: GITHUB_TOKEN cannot change another repo's settings, so
+      # this needs GH_PAT (phasetwo-bot) with Administration: write on
+      # p2-inc/keycloak; without it the step warns and the release carries on.
+      - name: Point p2-inc/keycloak default branch at the shipped CRDB branch
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          VERSION: ${{ steps.keycloak.outputs.version }}
+        run: |
+          set -uo pipefail
+          target="${VERSION}_crdb"
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::warning::GH_PAT is not available to this repo; not checking p2-inc/keycloak default branch (want ${target})"
+            exit 0
+          fi
+          if ! current=$(gh api repos/p2-inc/keycloak --jq .default_branch 2>&1); then
+            echo "::warning::could not read p2-inc/keycloak default branch: ${current}"
+            exit 0
+          fi
+          if [ "$current" = "$target" ]; then
+            echo "p2-inc/keycloak default branch is already ${target}"
+            exit 0
+          fi
+          current_version="${current%_crdb}"
+          if [ "$current_version" != "$current" ] && \
+             [ "$(printf '%s\n%s\n' "$current_version" "$VERSION" | sort -V | tail -1)" = "$current_version" ]; then
+            echo "p2-inc/keycloak default branch ${current} is newer than ${target}; leaving it"
+            exit 0
+          fi
+          if out=$(gh api -X PATCH repos/p2-inc/keycloak -f default_branch="$target" --jq .default_branch 2>&1); then
+            echo "Changed p2-inc/keycloak default branch: ${current} -> ${out}"
+          else
+            echo "::warning::could not change p2-inc/keycloak default branch ${current} -> ${target} (GH_PAT needs Administration: write on p2-inc/keycloak): ${out}"
+          fi
+
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
