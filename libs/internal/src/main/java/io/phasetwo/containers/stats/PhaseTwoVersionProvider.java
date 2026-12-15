@@ -8,6 +8,7 @@ import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.MultivaluedMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import org.jboss.logging.Logger;
 import org.keycloak.Config.Scope;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
@@ -17,6 +18,8 @@ import org.keycloak.provider.ServerInfoAwareProviderFactory;
 @AutoService(VersionProviderFactory.class)
 public class PhaseTwoVersionProvider
     implements VersionProvider, VersionProviderFactory, ServerInfoAwareProviderFactory {
+
+  private static final Logger log = Logger.getLogger(PhaseTwoVersionProvider.class);
 
   public static final String PROVIDER_ID = "phasetwo-version";
 
@@ -91,7 +94,15 @@ public class PhaseTwoVersionProvider
                         users.getAndAdd(s.users().getUsersCount(r));
                       });
             } catch (Exception e) {
-              e.printStackTrace();
+              // Loading a realm into the cache throws for a realm Keycloak can't load (e.g. one a
+              // failed import left without its default role), so the counts stop there. Log it
+              // with its stack trace through the JSON logger rather than printStackTrace, which
+              // reaches the log store one line at a time.
+              log.warnf(
+                  e,
+                  "Counting realms for the version stats stopped after %d realm(s): %s",
+                  realms.get(),
+                  e.getMessage());
             }
             info.add("num_clients", clients.get());
             info.add("num_idps", idps.get());
@@ -101,6 +112,7 @@ public class PhaseTwoVersionProvider
           });
       Stats.collect(info);
     } catch (Exception e) {
+      log.warn("Could not collect the version stats", e);
     }
   }
 
