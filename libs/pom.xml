@@ -39,8 +39,8 @@
     <keycloak-atomic.version>0.5</keycloak-atomic.version>
     <keycloak-events.version>0.72</keycloak-events.version>
     <keycloak-magic-link.version>0.99</keycloak-magic-link.version>
-    <keycloak-orgs.version>0.205</keycloak-orgs.version>
-    <keycloak-scim-server.version>1.7.0.1</keycloak-scim-server.version>
+    <keycloak-orgs.version>0.208</keycloak-orgs.version>
+    <keycloak-scim-server.version>1.10.0.1</keycloak-scim-server.version>
     <keycloak-themes.version>0.104</keycloak-themes.version>
     <phasetwo-admin-portal.version>0.67</phasetwo-admin-portal.version>
     <phasetwo-idp-wizard.version>0.66</phasetwo-idp-wizard.version>
