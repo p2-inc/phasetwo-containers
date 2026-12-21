@@ -19,25 +19,70 @@
 > ```
 <!-- phasetwo:banner:end -->
 
-Builds the base Phase Two Keycloak Docker image that is used in the self-serve clusters (both for shared and dedicated). This is based on the a Keycloak image which differs from the mainline with added support for [Keycloak on CockroachDB](https://quay.io/repository/phasetwo/keycloak-crdb?tab=info).
+Builds the Phase Two Keycloak Docker image, `quay.io/phasetwo/phasetwo-keycloak`,
+that backs the Phase Two self-serve clusters, shared and dedicated. It also
+builds `quay.io/phasetwo/phasetwo-cluster`, the variant those clusters run (see
+[`cluster/`](cluster/)).
+
+Keycloak itself is built from source from
+[`p2-inc/keycloak`](https://github.com/p2-inc/keycloak), branch
+`<version>_crdb`: the upstream tag plus one commit that adds CockroachDB support.
+Those branches are produced by
+[`p2-inc/keycloak-release`](https://github.com/p2-inc/keycloak-release), which
+polls upstream for new tags.
 
 ## Extensions
 
 This distribution contains the following extensions:
 
-| Component               | Status             | Repository                                                    | Description                                                                               |
-| ----------------------- | ------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Admin Portal            | :white_check_mark: | https://github.com/p2-inc/phasetwo-admin-portal               | User self-management for their account and organizations.                                 |
-| Admin UI                | :white_check_mark: | https://github.com/p2-inc/keycloak-themes                     | Admin UI customization are distributed through the phasetwo-ui theme.                     |
-| Events                  | :white_check_mark: | https://github.com/p2-inc/keycloak-events                     | All event listener implementations.                                                       |
-| IdP Wizards             | :white_check_mark: | https://github.com/p2-inc/idp-wizard                          | Identity Provider setup wizards for self-management of SSO admins and organizations.      |
-| Magic Link              | :white_check_mark: | https://github.com/p2-inc/keycloak-magic-link                 | Magic Link Authentication. Created with an Authenticator or Resource.                     |
-| Organizations           | :white_check_mark: | https://github.com/p2-inc/keycloak-orgs                       | Organizations multi-tenant entities, resources and APIs.                                  |
-| Themes                  | :white_check_mark: | https://github.com/p2-inc/keycloak-themes                     | Login and email theme customizations via Realm attributes without deploying an extension. |
-| User Migration          | :white_check_mark: | https://github.com/daniel-frak/keycloak-user-migration             | User migration storage provider and API client.                                           |
-| Apple Identity Provider | :white_check_mark: | https://github.com/klausbetz/apple-identity-provider-keycloak | Enables Sign in with Apple for web-based and native applications (via token-exchange)     |
+| Component               | Repository                                                    | Description                                                                               |
+| ----------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Organizations           | https://github.com/p2-inc/keycloak-orgs                       | Multi-tenant organization entities, resources and APIs.                                   |
+| Themes                  | https://github.com/p2-inc/keycloak-themes                     | Login, email and admin theme customization via realm attributes, without deploying an extension. Ships the `phasetwo-ui` theme, which also carries the admin console customizations. |
+| Events                  | https://github.com/p2-inc/keycloak-events                     | Event listener implementations, including webhooks.                                       |
+| Magic Link              | https://github.com/p2-inc/keycloak-magic-link                 | Magic link authentication, as an authenticator or a REST resource.                        |
+| Atomic Auth Flows       | https://github.com/p2-inc/keycloak-atomic-auth-flows          | Create and modify authentication flows in a single API call.                              |
+| SCIM Server             | https://github.com/p2-inc/keycloak-scim-server                 | SCIM 2.0 user and group provisioning.                                                     |
+| Admin Portal            | https://github.com/p2-inc/phasetwo-admin-portal               | Self-management UI for users' accounts and organizations.                                 |
+| IdP Wizards             | https://github.com/p2-inc/idp-wizard                          | Identity provider setup wizards for SSO admins and organization owners.                   |
+| User Migration          | https://github.com/daniel-frak/keycloak-user-migration        | User migration storage provider and API client.                                           |
+| Apple Identity Provider | https://github.com/klausbetz/apple-identity-provider-keycloak | Sign in with Apple for web-based and native applications (via token exchange).            |
 
-## Differences
+The Phase Two extensions are pinned in `libs/pom.xml` and resolved from Maven
+Central. The two third-party ones are prebuilt jars checked into `libs/ext/`.
+`libs/internal/` adds two image-specific providers: a version provider (startup
+banner, version info in the admin console, and the [usage stats](#stats-collection))
+and an MDC filter that adds the realm to log lines. See
+[`libs/README.md`](libs/README.md).
+
+> **Upgrading from an image before 26.8.0:** the prebuilt `phasetwo-admin-ui`
+> jar and its `phasetwo.v2` admin theme have been removed. Realms whose admin
+> theme is `phasetwo.v2` must be changed to `phasetwo-ui` (*Realm Settings →
+> Themes*), or they fall back to the server default.
+
+## Differences from upstream Keycloak
+
+### Build-time options
+
+The image is pre-augmented (`kc.sh build`), so it can start with
+`start --optimized`. These are baked in:
+
+- `KC_FEATURES=preview`
+- `--spi-email-template-provider=freemarker-plus-mustache` and
+  `--spi-email-template-freemarker-plus-mustache-enabled=true`
+- `--spi-theme-cache-themes=false`
+
+Changing a build-time option at runtime (for example `KC_FEATURES`) makes a
+plain `start` re-augment on boot, and `start --optimized` ignore it.
+
+### Runtime defaults
+
+- `KC_HEALTH_ENABLED=true` and `KC_METRICS_ENABLED=true`: health and metrics on
+  port 9000.
+- `KC_HTTP_ENABLED=false`: plaintext HTTP is off. Set it to `true` for local
+  testing, or where TLS terminates in a sidecar.
+
+Ports exposed: `8080` (HTTP), `8443` (HTTPS), `9000` (management).
 
 ### Cache
 
@@ -45,22 +90,31 @@ This packages a `cache-ispn-jdbc-ping.xml` for setting up Infinispan/JGroups dis
 
 ### CockroachDB
 
-If you are using CockroachDB, for **Keycloak 26** there are changes:
+The CockroachDB JDBC driver ships in `/opt/keycloak/providers/`. If you build a
+custom image from this one, copy it across to the target image. To run on
+CockroachDB:
 
-- There is now a wrapper JDBC driver that is placed in the `/opt/keycloak/providers/` directory. If you are building a custom image based on this one, it must be copied to the target image.
-- If you are using the `KC_DB_URL`, it now has the format `jdbc:cockroachdb://...` rather than `postgres`. This will also be important to configure if you're using JGroups JDBC_PING.
-- You **must** use the `useCockroachMetadata=true` property in your `KC_DB_URL_PROPERTIES`
+- Set `KC_DB=cockroach`.
+- If you use `KC_DB_URL`, it has the format `jdbc:cockroachdb://...` rather than
+  `postgres`. This also matters if you configure JGroups `JDBC_PING`.
+- You **must** set `useCockroachMetadata=true` in `KC_DB_URL_PROPERTIES`.
+
+`docker-compose.yml` has a working configuration.
 
 ## Versioning
 
-Format for version is `<keycloak-version>-<build-timestamp>` e.g. `24.0.4.1688664025`.
+Format is `<keycloak-version>.<build-timestamp>`, e.g. `26.8.3.1797620458`.
 
-There will also be major/minor/patch version tags released. E.g.
+Rolling tags are also published, each pointing at the newest build on that line:
 
-- `26`
-- `26.0`
-- `26.0.2`
-- `26.0.2.1688664025`
+- `latest`: newest build of any version
+- `26`: newest `26.x.y`
+- `26.8`: newest `26.8.y`
+- `26.8.3`: newest build of Keycloak 26.8.3
+
+`quay.io/phasetwo/phasetwo-cluster` gets the same tags, and each release is
+tagged `v<keycloak-version>.<build-timestamp>` in this repository. Pin
+`<keycloak-version>.<build-timestamp>` for reproducible deployments.
 
 ### Bumping Keycloak
 
@@ -72,10 +126,36 @@ set.** Everything on the build and release path derives from it:
 | `scripts/build-keycloak.sh` | the version to build, and the `<version>_crdb` branch to check out |
 | `.github/actions/keycloak-artifacts` | the same, plus the branch head sha for the build cache key |
 | `libs/` | the `org.keycloak:*` artifacts to compile against |
-| `.github/workflows/release.yml` | the published image tags (`26`, `26.8`, `26.8.0`, `26.8.0.<ts>`) |
+| `.github/workflows/release.yml` | the published image tags (`26`, `26.8`, `26.8.0`, `26.8.0.<ts>`), and the `p2-inc/keycloak` default branch it moves to `<version>_crdb` |
+| `.github/workflows/verify.yml` | the version the built image must report from `kc.sh --version` |
 
 So a Keycloak bump is one edit. If you are adding another consumer, read the
 version from the pom rather than hardcoding it.
+
+The bump cannot build until `p2-inc/keycloak` has a `<version>_crdb` branch.
+`keycloak-release` creates it, usually within six hours of the upstream tag; if
+it has not, its README covers running the port by hand. Until then CI fails with
+`no branch <version>_crdb in p2-inc/keycloak`.
+
+### Bumping extensions
+
+Phase Two extension versions are properties in `libs/pom.xml`. On every PR,
+`verify.yml` checks that each pinned `io.phasetwo*` version is already on Maven
+Central, and fails on any SNAPSHOT, so an extension PR has to be merged and
+released before the bump that uses it can build. `component-pr-digest.yml` comments
+on the PR with the PRs that shipped in each bumped component between the old
+and new versions.
+
+To list available updates (after `scripts/build-keycloak.sh`, which installs the
+Keycloak artifacts the build resolves against):
+
+```bash
+cd libs/
+mvn versions:display-dependency-updates
+```
+
+The third-party jars in `libs/ext/` are not covered by that: check their GitHub
+releases and replace the jar.
 
 > This was not always true, and it caused a bad release. Until October 2026
 > `release.yml` carried its own copy:
@@ -224,7 +304,7 @@ The build uses three stages:
 3. Final runtime — based on `cgr.dev/chainguard/wolfi-base`, carries only
    the augmented `/opt/keycloak` tree across from stage 2, installs an
    OpenJDK 21 JRE + bash + CA bundle, and runs as a non-root user. See
-   the *Hardening* section below.
+   [Security](#security) below.
 
 ### Building against a local SNAPSHOT (`host-m2`)
 
@@ -238,11 +318,12 @@ stage, so CI behavior is unchanged.
 **With `docker build`:**
 
 ```bash
-# Default — host-m2 is empty, everything comes from Maven Central
-docker buildx build .
+# Default — host-m2 is empty, extensions come from Maven Central
+docker buildx build --build-context keycloak=.keycloak-build/out .
 
 # Override — overlay your host's m2 repo onto the build cache
-docker buildx build --build-context host-m2=$HOME/.m2 .
+docker buildx build --build-context keycloak=.keycloak-build/out \
+    --build-context host-m2=$HOME/.m2 .
 ```
 
 **With `docker compose`:** the compose file picks the override up from
@@ -264,7 +345,8 @@ cp -r ~/.m2/repository/io/phasetwo/keycloak/keycloak-orgs \
 
 HOST_M2=/tmp/scoped-m2 docker compose build keycloak
 # or:
-docker buildx build --build-context host-m2=/tmp/scoped-m2 .
+docker buildx build --build-context keycloak=.keycloak-build/out \
+    --build-context host-m2=/tmp/scoped-m2 .
 ```
 
 The Dockerfile uses `cp -rf` to overlay `host-m2` onto its m2 cache,
@@ -275,13 +357,14 @@ because the overlay only contains what's in your staged directory.
 ## Local testing
 
 ```bash
+scripts/build-keycloak.sh
 docker compose build
 docker compose up
 ```
 
-This uses the local `docker-compose.yml` to rebuild the `keycloak` image and start the supporting services. When you are done, stop the stack with `docker compose down`.
+This uses the local `docker-compose.yml` to rebuild the `keycloak` image and start the supporting services. Keycloak is at <http://localhost:8080/auth/> (admin / admin). When you are done, stop the stack with `docker compose down`.
 
-The default compose stack starts `cockroach` and `keycloak` only. The `caddy` reverse proxy is now behind the `public-proxy` profile so local testing does not try to issue a public TLS certificate.
+The default compose stack starts `cockroach` and `keycloak` only. The `caddy` reverse proxy is behind the `public-proxy` profile so local testing does not try to issue a public TLS certificate.
 
 ```bash
 # optional reverse proxy for local HTTP testing
@@ -291,30 +374,31 @@ docker compose --profile public-proxy up
 CADDY_FROM=https://your-hostname:443 docker compose --profile public-proxy up
 ```
 
-`keycloak.version` in `libs/pom.xml` is the single source of truth for the
-Keycloak version — the Dockerfile no longer pins a base image tag. After
-bumping it, re-run `scripts/build-keycloak.sh` (it will detect the new version
-and build it) before rebuilding the image. This requires a matching
-`<version>_crdb` branch to exist in `p2-inc/keycloak`; the script fails with
-the list of available branches if it does not.
+After a Keycloak bump, re-run `scripts/build-keycloak.sh` (it detects the new
+version and builds it) before rebuilding the image. It fails with the list of
+available branches if `p2-inc/keycloak` has no matching `<version>_crdb`.
 
 ## Distribution
 
-```
-# build and push for both platforms
+Every push to `main` runs `release.yml`, which builds Keycloak, builds and
+pushes `phasetwo-keycloak` and `phasetwo-cluster` for `linux/amd64` and
+`linux/arm64` with the tags in [Versioning](#versioning), attaches a CycloneDX
+SBOM and SLSA provenance, tags the commit, comments the released tag on the PR
+it came from, and scans what it pushed. It can also be run by hand with
+`workflow_dispatch`; the daily security scan uses that to rebuild on a patched
+base.
+
+Releasing from CI is the normal path. Pushing by hand is still possible:
+
+```bash
 scripts/build-keycloak.sh
-docker buildx build --platform linux/amd64,linux/arm64 --build-context keycloak=.keycloak-build/out --tag quay.io/phasetwo/phasetwo-keycloak:latest --tag quay.io/phasetwo/phasetwo-keycloak:$VERSION --push .
+docker buildx build --platform linux/amd64,linux/arm64 \
+    --build-context keycloak=.keycloak-build/out \
+    --tag quay.io/phasetwo/phasetwo-keycloak:$VERSION --push .
 ```
 
-The Keycloak artifacts are architecture-independent, so the same context
-serves both platforms — no need to build Keycloak twice.
-
-Check to see if there are updated jars:
-
-```
-cd libs/
-mvn versions:display-dependency-updates
-```
+but it skips the SBOM, provenance, rolling tags and cluster image. The Keycloak
+artifacts are architecture-independent, so one context serves both platforms.
 
 ## Security
 
@@ -327,12 +411,23 @@ place.
 - **Base: Chainguard Wolfi** (`cgr.dev/chainguard/wolfi-base:latest`).
   Minimal, daily-rebuilt distro with same-day CVE patching, glibc (no
   musl quirks for the JVM), and Sigstore-signed packages. The
-  full-distro Keycloak base only appears in the intermediate builder
-  stage and is dropped before the final image is assembled.
-- **Three runtime packages only:** `openjdk-21-default-jvm` (JRE),
-  `bash` (required by `kc.sh`), and `ca-certificates-bundle`. No
-  package manager utilities (`apk`'s cache is wiped at the end of the
-  install step), no `curl`/`wget`, no build tooling.
+  builder stages (Maven, a full JDK) are dropped before the final
+  image is assembled.
+- **Minimal runtime packages:** a JRE (`openjdk-21-jre`, with
+  `openjdk-21-default-jvm` for the `default-jvm` symlink), `bash`
+  (required by `kc.sh`), and `ca-certificates-bundle`, on top of
+  `wolfi-base` itself (which includes `busybox` and `apk`). The JRE is
+  floored at `21.0.13.1`, the first Wolfi build with the
+  CVE-2026-114938 ("Java4Shell") fix. `apk`'s cache is wiped after the
+  install step; there is no `curl`, `wget` binary or build tooling.
+- **Truststore guard.** The build fails if the JVM truststore trusts
+  a root that has been distrusted for cause (currently the eMudhra
+  roots behind the October 2026 key compromise). Trivy cannot see a
+  trusted root, so this is checked at build time instead.
+- **SBOM and provenance.** Every published image carries a CycloneDX
+  SBOM and SLSA provenance, which cover the `libs/ext/` jars and Wolfi
+  packages that `libs/pom.xml` does not list:
+  `docker buildx imagetools inspect --format '{{ json .SBOM }}' quay.io/phasetwo/phasetwo-keycloak:latest`.
 - **Non-root, least-privilege account.** A dedicated `keycloak`
   account is created with UID/GID 2000 (UIDs are overridable at build
   time via `--build-arg USER=… --build-arg UID=… --build-arg GID=…`).
@@ -343,7 +438,7 @@ place.
   `755`, every file to `644`, restores `755` on `bin/*.sh`, and clears
   any setuid/setgid bits inherited from upstream layers.
 - **JVM hardened via `JAVA_OPTS_APPEND`.** Upstream `kc.sh` (in the
-  Keycloak base image) already bakes in `-XX:+ExitOnOutOfMemoryError`,
+  Keycloak distribution) already bakes in `-XX:+ExitOnOutOfMemoryError`,
   the `MaxRAMPercentage / MinRAMPercentage / InitialRAMPercentage` heap
   triple, the `MetaspaceSize / MaxMetaspaceSize` bounds,
   `-XX:+UseG1GC`, `-Djava.security.egd=file:/dev/urandom`,
@@ -353,6 +448,10 @@ place.
     — capture diagnostics on OOM (requires a writable `/tmp`; see the
     Kubernetes pod spec below).
   - `-Djava.awt.headless=true` — avoid AWT init for headless workloads.
+  - `-XX:-UseBASE64Intrinsics` — run `java.util.Base64` as plain Java
+    instead of the JIT's x86-64 AVX-512 intrinsic, where CVE-2026-114938
+    lives. Defense in depth on top of the JRE floor; costs a little CPU
+    on Base64-heavy paths (JWT/SAML parsing).
 - **HTTPS-first defaults.** `KC_HTTP_ENABLED=false` ships in the
   image; cleartext on the pod is an explicit opt-in for callers that
   need it (local `docker-compose` already does this).
@@ -378,8 +477,8 @@ points:
    at boot).
 3. **Stage 3 (final runtime)** — `FROM cgr.dev/chainguard/wolfi-base`.
    Carries **only** `/opt/keycloak` across from stage 2; Maven, the JDK
-   compiler, source files, and the upstream Keycloak base image's
-   surface area never make it into the published image.
+   compiler, source files and the builder images' packages never make it
+   into the published image.
 
 ### Kubernetes deployment
 
@@ -416,7 +515,7 @@ OS-package CVEs — no in-place patch layer (Copa, etc.) is needed.
 
 | Workflow | When | What it does | Gate? |
 | --- | --- | --- | --- |
-| `verify.yml` | every PR | builds the image, runs Trivy + OpenVEX, uploads report | non-gating by default (`exit-code: 0`); flip to `'1'` + branch protection for hard gating |
+| `verify.yml` | every PR | tests `build-keycloak.sh`, checks extension versions are on Central, builds the image, checks it reports the pinned Keycloak version, runs Trivy + OpenVEX, uploads report | non-gating by default (`exit-code: 0`); flip to `'1'` + branch protection for hard gating |
 | `release.yml` | every push to `main`, plus `workflow_dispatch` from `security-scan.yml` | builds and pushes multi-arch, then scans the just-pushed `quay.io/...:<VERSION_TAG>` and uploads SARIF (for the GitHub Security tab) + JSON | non-gating record of what shipped |
 | `security-scan.yml` | daily 06:17 UTC + `workflow_dispatch` | pulls `quay.io/phasetwo/phasetwo-keycloak:latest`, scans both `linux/amd64` and `linux/arm64` for OS-package CVEs, single-arch for library CVEs, all with OpenVEX applied | dispatches `release.yml` if any OS-package HIGH/CRITICAL CVE remains |
 
@@ -465,18 +564,31 @@ You can try it in ephemeral, development mode with:
 
 ```bash
 docker run --name phasetwo_test --rm -p 8080:8080 \
-    -e KEYCLOAK_ADMIN=admin -e KEYCLOAK_ADMIN_PASSWORD=admin -e KC_HTTP_RELATIVE_PATH=/auth \
-    quay.io/phasetwo/phasetwo-keycloak:26.5.0 \
-    start-dev --spi-email-template-provider=freemarker-plus-mustache --spi-email-template-freemarker-plus-mustache-enabled=true --spi-theme-cache-themes=false
+    -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+    -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+    -e KC_HTTP_ENABLED=true \
+    -e KC_HTTP_RELATIVE_PATH=/auth \
+    quay.io/phasetwo/phasetwo-keycloak:latest \
+    start-dev
 ```
+
+Then open <http://localhost:8080/auth/> and sign in as `admin` / `admin`. On
+Keycloak 26 the bootstrap variables are `KC_BOOTSTRAP_ADMIN_USERNAME` and
+`KC_BOOTSTRAP_ADMIN_PASSWORD`; the older `KEYCLOAK_ADMIN` ones still work but
+log a deprecation warning.
 
 ## Releases
 
-https://quay.io/repository/phasetwo/phasetwo-keycloak?tab=tags
+- https://quay.io/repository/phasetwo/phasetwo-keycloak?tab=tags
+- https://quay.io/repository/phasetwo/phasetwo-cluster?tab=tags
+
+The quay.io repository page is published from
+[`quay-description.md`](quay-description.md) by `quay-description.yml`; edit
+that file rather than the page.
 
 ## Stats collection
 
-This image collects anonymous usage statistics by default via a single HTTP request on startup. This includes version/commit/timestamp and number of realms/clients/orgs/users/idps. In order to block this, set the env var `PHASETWO_ANALYTICS_DISABLED=true`.
+This image collects anonymous usage statistics by default via a single HTTP request on startup. This includes version, commit, timestamp, the release tag, and the number of realms, clients, organizations, users and identity providers. In order to block this, set the env var `PHASETWO_ANALYTICS_DISABLED=true`.
 
 ---
 
